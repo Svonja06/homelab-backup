@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Test double. Records the curl invocation and the request body.
+if [[ -z "${CURL_LOG:-}" ]]; then
+  printf 'CURL_LOG is not set\n' >&2
+  exit 2
+fi
+printf '%s\n' "$@" >>"$CURL_LOG"
+if [[ -n "${CURL_BODY_LOG:-}" ]]; then
+  cat >"$CURL_BODY_LOG"
+else
+  cat >/dev/null
+fi
+exit "${CURL_EXIT:-0}"

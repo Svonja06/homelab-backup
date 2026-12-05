@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# homelab-backup — restic backups for Vaultwarden, Immich, Mealie, and compose config.
+# SPDX-License-Identifier: MIT
+set -euo pipefail
+umask 077
+
+VERSION="0.1.0"
+
+usage() {
+  cat <<'EOF'
+homelab-backup — restic backups for a Docker homelab
+
+Usage:
+  homelab-backup backup
+  homelab-backup init
+  homelab-backup forget
+  homelab-backup check
+  homelab-backup restore --target DIR [--snapshot latest|ID]
+  homelab-backup restore-dry-run [--snapshot latest|ID]
+  homelab-backup restore-drill [--keep] [--snapshot latest|ID]
+  homelab-backup notify-test
+  homelab-backup version
+
+Config:
+  HOMELAB_BACKUP_CONFIG   backup.yml (default: /etc/homelab-backup/backup.yml)
+  HOMELAB_BACKUP_ENV      optional KEY=value file, mode 600
+  RESTIC_REPOSITORY       restic repository (overrides restic.repository)
+  RESTIC_PASSWORD         repository password
+  RESTIC_PASSWORD_FILE    password file, mode 600
+  NTFY_URL                ntfy server, for example https://ntfy.example
+  NTFY_TOPIC              ntfy topic
+  NTFY_TOKEN              optional bearer token
+  IMMICH_DB_PASSWORD      optional; only if Postgres does not trust local sockets
+
+backup takes consistent dumps, writes one tagged snapshot, then forget+prune.
+check runs restic check. restore-dry-run lists a snapshot and writes nothing.
+restore-drill extracts the latest snapshot into a scratch directory, checks it,
+and deletes that directory when the checks pass.
+EOF
+}
+
+SOURCE="${BASH_SOURCE[0]}"
+while [[ -L "$SOURCE" ]]; do
+  DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+  SOURCE="$(readlink "$SOURCE")"
+  [[ "$SOURCE" != /* ]] && SOURCE="$DIR/$SOURCE"
+done
+ROOT="$(cd -P "$(dirname "$SOURCE")/.." && pwd)"
+LIB="$ROOT/lib"
+export HOMELAB_BACKUP_LIB="$LIB"
+
+if [[ ! -f "$LIB/load_config.py" ]]; then
+  printf 'error: %s is missing; install the lib directory next to bin/\n' "$LIB/load_config.py" >&2
+  exit 1
+fi
+
+# Paths are relative to the repository root, which is where `make shellcheck` runs.
+# shellcheck source=lib/common.sh
+. "$LIB/common.sh"
+# shellcheck source=lib/notify.sh
+. "$LIB/notify.sh"
+# shellcheck source=lib/hooks.sh
+. "$LIB/hooks.sh"
+# shellcheck source=lib/commands.sh
+. "$LIB/commands.sh"
+
+COMMAND="${1:-}"
+shift || true
+
+case "$COMMAND" in
+  backup) cmd_backup "$@" ;;
+  init) cmd_init "$@" ;;
+  forget) cmd_forget "$@" ;;
+  check) cmd_check "$@" ;;
+  restore) cmd_restore "$@" ;;
+  restore-dry-run) cmd_restore_dry_run "$@" ;;
+  restore-drill) cmd_restore_drill "$@" ;;
+  notify-test) cmd_notify_test "$@" ;;
+  version | --version | -V) printf '%s\n' "$VERSION" ;;
+  help | --help | -h | "") usage ;;
+  *)
+    usage >&2
+    printf 'error: unknown command %s\n' "$COMMAND" >&2
+    exit 1
+    ;;
+esac

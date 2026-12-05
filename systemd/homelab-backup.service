@@ -1,0 +1,17 @@
+[Unit]
+Description=Homelab restic backup
+Documentation=https://github.com/Svonja06/homelab-backup
+Wants=docker.service network-online.target
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+Environment=HOMELAB_BACKUP_CONFIG=/etc/homelab-backup/backup.yml
+EnvironmentFile=-/etc/homelab-backup/backup.env
+ExecStart=/usr/local/bin/homelab-backup backup
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=12h
+NoNewPrivileges=true
+PrivateTmp=true
+SyslogIdentifier=homelab-backup
