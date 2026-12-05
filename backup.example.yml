@@ -1,0 +1,114 @@
+# Copy to /etc/homelab-backup/backup.yml and edit paths.
+# Passwords, tokens, and the ntfy topic secret belong in the env file
+# (see .env.example), never in this file.
+#
+# {homelab_root} is replaced with homelab_root. Paths must be absolute
+# after that replacement.
+
+homelab_root: /opt/homelab
+
+# Stored in restic snapshots as the host. Use a stable label. The real
+# machine hostname is not read, so a shared drill log does not identify the box.
+host_label: homelab
+
+state_dir: /var/lib/homelab-backup
+staging_dir: /var/lib/homelab-backup/staging
+
+restic:
+  # Used only when RESTIC_REPOSITORY is unset. A local path is the easiest
+  # first drill. A remote restic backend (rest:, s3:, sftp:, rclone:) is fine
+  # as long as the URL does not embed a password.
+  repository: /var/lib/homelab-backup/repo
+  tags:
+    - homelab-backup
+
+retention:
+  keep_daily: 7
+  keep_weekly: 4
+  keep_monthly: 6
+  keep_yearly: 1
+  prune: true
+
+check:
+  # Weekly metadata check plus a 5% data sample. Use "" for metadata only.
+  read_data_subset: "5%"
+
+notify:
+  on_success: true
+  on_failure: true
+
+# These patterns are always unioned with a built-in set that excludes .env,
+# SECRETS.md, certs/, tokens.json, and private key filenames. *.pem is not
+# in that set: Vaultwarden rsa_key.pem must be inside the encrypted repo
+# or attachments cannot be decrypted. Keep TLS material under certs/.
+global_excludes:
+  - "**/.env"
+  - "**/.env.*"
+  - "**/SECRETS.md"
+  - "**/certs/**"
+  - "**/certificates/**"
+  - "**/tokens.json"
+  - "**/*.key"
+
+targets:
+  # Live db.sqlite3 is excluded. The sqlite-vacuum hook writes a consistent
+  # copy under the staging directory, and that copy is what restic stores.
+  - name: vaultwarden
+    enabled: true
+    hook: sqlite-vacuum
+    sqlite_file: "{homelab_root}/vaultwarden/data/db.sqlite3"
+    dump_name: vaultwarden.sqlite3
+    paths:
+      - "{homelab_root}/vaultwarden/data"
+    excludes:
+      - "**/db.sqlite3"
+      - "**/db.sqlite3-wal"
+      - "**/db.sqlite3-shm"
+      - "**/icon_cache/**"
+
+  # Official Immich backup is pg_dumpall from the database container, not a
+  # copy of the Postgres data directory.
+  - name: immich-postgres
+    enabled: true
+    hook: pg-dumpall
+    container: immich_postgres
+    database_user: postgres
+    dump_name: immich.sql
+    paths: []
+
+  # Originals are included. Thumbnails and transcoded video are regenerable
+  # and are the bulk of a careless Immich backup. Set enabled: false to keep
+  # only the database dump.
+  - name: immich-library
+    enabled: true
+    hook: none
+    paths:
+      - "{homelab_root}/immich/library"
+    excludes:
+      - "**/thumbs/**"
+      - "**/encoded-video/**"
+
+  - name: mealie
+    enabled: true
+    hook: sqlite-vacuum
+    sqlite_file: "{homelab_root}/mealie/data/mealie.db"
+    dump_name: mealie.sqlite3
+    paths:
+      - "{homelab_root}/mealie/data"
+    excludes:
+      - "**/mealie.db"
+      - "**/mealie.db-wal"
+      - "**/mealie.db-shm"
+
+  # Compose files and the Caddyfile. Do not point this at certificate
+  # storage or a .env file. certs/ is excluded even if the directory is added.
+  - name: compose-config
+    enabled: true
+    hook: none
+    paths:
+      - "{homelab_root}/caddy"
+      - "{homelab_root}/vaultwarden/docker-compose.yml"
+      - "{homelab_root}/immich/docker-compose.yml"
+      - "{homelab_root}/mealie/docker-compose.yml"
+      - "{homelab_root}/homepage/docker-compose.yml"
+    excludes: []

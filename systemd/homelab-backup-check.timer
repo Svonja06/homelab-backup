@@ -1,0 +1,11 @@
+[Unit]
+Description=Weekly homelab restic check
+
+[Timer]
+OnCalendar=Sun *-*-* 04:15:00
+Persistent=true
+RandomizedDelaySec=20min
+Unit=homelab-backup-check.service
+
+[Install]
+WantedBy=timers.target

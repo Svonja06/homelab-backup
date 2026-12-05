@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Test double for `docker exec ... pg_dumpall`. Prints a dump header on stdout.
+if [[ -n "${DOCKER_LOG:-}" ]]; then
+  printf '%q ' "$@" >>"$DOCKER_LOG"
+  printf '\n' >>"$DOCKER_LOG"
+fi
+if [[ "${1:-}" != "exec" ]]; then
+  printf 'docker stub: unsupported command\n' >&2
+  exit 1
+fi
+cat <<'EOF'
+--
+-- PostgreSQL database cluster dump
+--
+-- fixture, not a real database
+EOF
