@@ -7,11 +7,6 @@ if [[ -z "${_HOMELAB_BACKUP_COMMON:-}" ]]; then
   . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/common.sh"
 fi
 
-# on_exit and notify read FAIL_DETAIL, NOTIFY_DONE, and WANT_NOTIFY_FAILURE.
-# bin/homelab-backup sources notify.sh first; the guard makes this second load a no-op.
-# shellcheck source=lib/notify.sh
-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/notify.sh"
-
 reject_extra_args() {
   [[ $# -eq 0 ]] || die "unexpected argument: $1"
 }

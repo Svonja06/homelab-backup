@@ -8,44 +8,28 @@ fi
 _HOMELAB_BACKUP_COMMON=1
 
 HOST_LABEL=""
-# shellcheck disable=SC2034 # read by assert_safe_target in commands.sh; unexported so restic and sqlite do not inherit it
 HOMELAB_ROOT=""
 STATE_DIR=""
 STAGING_DIR=""
 REPOSITORY=""
-# shellcheck disable=SC2034 # read by resolve_snapshot and apply_retention in commands.sh; unexported so child processes do not inherit it
 PRIMARY_TAG="homelab-backup"
-# shellcheck disable=SC2034 # read by apply_retention in commands.sh; unexported so child processes do not inherit it
 KEEP_DAILY=""
-# shellcheck disable=SC2034 # read by apply_retention in commands.sh; unexported so child processes do not inherit it
 KEEP_WEEKLY=""
-# shellcheck disable=SC2034 # read by apply_retention in commands.sh; unexported so child processes do not inherit it
 KEEP_MONTHLY=""
-# shellcheck disable=SC2034 # read by apply_retention in commands.sh; unexported so child processes do not inherit it
 KEEP_YEARLY=""
-# shellcheck disable=SC2034 # read by apply_retention in commands.sh; unexported so child processes do not inherit it
 PRUNE=""
-# shellcheck disable=SC2034 # read by cmd_check in commands.sh; unexported so child processes do not inherit it
 READ_DATA_SUBSET=""
-# shellcheck disable=SC2034 # read by notify() in notify.sh; unexported so curl does not inherit it
 NOTIFY_ON_SUCCESS=""
-# shellcheck disable=SC2034 # read by notify() in notify.sh; unexported so curl does not inherit it
 NOTIFY_ON_FAILURE=""
 LOG_FILE=""
 PLAN_DIR=""
 DUMP_DIR=""
 FAIL_DETAIL=""
-# shellcheck disable=SC2034 # read by on_exit in notify.sh; unexported so child processes do not inherit it
 NOTIFY_DONE=0
-# shellcheck disable=SC2034 # read by on_exit in notify.sh; unexported so child processes do not inherit it
 WANT_NOTIFY_FAILURE=0
-# shellcheck disable=SC2034 # read by cmd_backup and apply_retention in commands.sh; unexported so child processes do not inherit it
 SNAPSHOT_ID=""
-# shellcheck disable=SC2034 # read by the restore commands in commands.sh; unexported so child processes do not inherit it
 SNAPSHOT_PICK="latest"
-# shellcheck disable=SC2034 # read by the restore commands in commands.sh; unexported so child processes do not inherit it
 RESTORE_TARGET=""
-# shellcheck disable=SC2034 # read by the restore commands in commands.sh; unexported so child processes do not inherit it
 DRILL_KEEP=0
 
 log() {
@@ -59,7 +43,7 @@ log() {
 
 die() {
   FAIL_DETAIL="$*"
-  log "error: ${FAIL_DETAIL}"
+  log "error: $*"
   exit 1
 }
 

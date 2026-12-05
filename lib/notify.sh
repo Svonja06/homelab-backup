@@ -2,16 +2,10 @@
 # ntfy notifications. Sourced after common.sh.
 # SPDX-License-Identifier: MIT
 
-if [[ -n "${_HOMELAB_BACKUP_NOTIFY:-}" ]]; then
-  return 0
-fi
-
 if [[ -z "${_HOMELAB_BACKUP_COMMON:-}" ]]; then
   # shellcheck source=lib/common.sh
   . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/common.sh"
 fi
-
-_HOMELAB_BACKUP_NOTIFY=1
 
 notify() {
   local kind="$1"
