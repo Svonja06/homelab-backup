@@ -1,0 +1,6 @@
+# Follow # shellcheck source= directives, including libraries that are not
+# themselves passed on the command line. Paths in those directives are
+# relative to the repository root (.) and to the script being checked.
+external-sources=true
+source-path=SCRIPTDIR
+source-path=.

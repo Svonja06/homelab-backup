@@ -1,15 +1,9 @@
 .PHONY: check test shellcheck
 
-SHELLCHECK_FLAGS := -x --shell=bash
-
-# Source directives are relative to the repository root. Run this from there.
+# Source directives are relative to the repository root. Libraries are linted
+# from the entrypoints that source them, not as standalone roots.
 shellcheck:
-	shellcheck $(SHELLCHECK_FLAGS) \
-		bin/homelab-backup \
-		scripts/restore-drill.sh \
-		tests/helpers.sh \
-		tests/stubs/curl \
-		tests/stubs/docker
+	./scripts/run-shellcheck.sh
 
 test:
 	python3 -m pytest -q
