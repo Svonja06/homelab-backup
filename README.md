@@ -1,5 +1,7 @@
 # homelab-backup
 
+[![shellcheck](https://github.com/Svonja06/homelab-backup/actions/workflows/shellcheck.yml/badge.svg)](https://github.com/Svonja06/homelab-backup/actions/workflows/shellcheck.yml)
+
 restic backups for a single-host Docker homelab: Vaultwarden, Immich, Mealie, and the compose/Caddy config. A daily systemd timer takes consistent database dumps, snapshots the files that are worth keeping, applies a retention policy, and tells ntfy whether the run worked. A weekly timer runs `restic check`.
 
 **This is new tooling, written for the author's lab.** A December 2026 inventory of that lab found no restic, borg, or rclone jobs for these apps. Nothing here has been running unattended. The default paths follow that lab's layout (`/opt/homelab/<service>/`) so the job can be turned on after a restore drill. It is not a dump of a mature private backup system.

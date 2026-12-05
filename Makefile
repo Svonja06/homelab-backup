@@ -6,6 +6,10 @@ SHELLCHECK_FLAGS := -x --shell=bash
 shellcheck:
 	shellcheck $(SHELLCHECK_FLAGS) \
 		bin/homelab-backup \
+		lib/common.sh \
+		lib/commands.sh \
+		lib/hooks.sh \
+		lib/notify.sh \
 		scripts/restore-drill.sh \
 		tests/helpers.sh \
 		tests/stubs/curl \

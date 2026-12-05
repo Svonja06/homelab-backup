@@ -1,0 +1,66 @@
+name: shellcheck
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  shellcheck:
+    name: shellcheck
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install shellcheck
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y shellcheck
+          shellcheck --version
+
+      - name: Run shellcheck
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          is_shell_shebang() {
+            local line
+            IFS= read -r line <"$1" || return 1
+            [[ "$line" == "#!"* ]] || return 1
+            # Word boundaries so "bash" is not also matched as "sh".
+            [[ "$line" =~ (^|[^[:alnum:]_])(bash|dash|ksh|sh)([^[:alnum:]_]|$) ]]
+          }
+
+          files=()
+
+          while IFS= read -r -d '' path; do
+            files+=("$path")
+          done < <(find . -path './.git' -prune -o -type f -name '*.sh' -print0 | sort -z)
+
+          while IFS= read -r -d '' path; do
+            base="${path##*/}"
+            if [[ "$base" == *.* ]]; then
+              continue
+            fi
+            if is_shell_shebang "$path"; then
+              files+=("$path")
+            fi
+          done < <(find . -path './.git' -prune -o -type f -print0 | sort -z)
+
+          if [[ "${#files[@]}" -eq 0 ]]; then
+            printf 'error: no shell scripts found\n' >&2
+            exit 1
+          fi
+
+          printf 'shellcheck -x'
+          printf ' %q' "${files[@]}"
+          printf '\n'
+
+          # -x follows the # shellcheck source= directives. Those paths are
+          # relative to the repository root, which is the working directory.
+          shellcheck -x "${files[@]}"
