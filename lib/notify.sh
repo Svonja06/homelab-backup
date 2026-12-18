@@ -70,7 +70,7 @@ notify() {
 }
 
 on_exit() {
-  local rc=$?
+  local rc="${1:-$?}"
   local detail lib
   set +e
   remove_dumps

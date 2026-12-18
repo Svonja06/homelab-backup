@@ -15,6 +15,7 @@ Usage:
   homelab-backup init
   homelab-backup forget
   homelab-backup check
+  homelab-backup verify [--keep] [--snapshot latest|ID] [--sample N] [--read-data-subset SPEC]
   homelab-backup restore --target DIR [--snapshot latest|ID]
   homelab-backup restore-dry-run [--snapshot latest|ID]
   homelab-backup restore-drill [--keep] [--snapshot latest|ID]
@@ -33,9 +34,13 @@ Config:
   IMMICH_DB_PASSWORD      optional; only if Postgres does not trust local sockets
 
 backup takes consistent dumps, writes one tagged snapshot, then forget+prune.
-check runs restic check. restore-dry-run lists a snapshot and writes nothing.
-restore-drill extracts the latest snapshot into a scratch directory, checks it,
-and deletes that directory when the checks pass.
+check runs restic check. verify runs that check, restores up to N sample files
+(default 5) into a scratch directory, and compares SHA-256 checksums.
+--read-data-subset overrides check.read_data_subset for that run. --keep leaves
+the scratch directory after a pass; a failure leaves it either way.
+restore-dry-run lists a snapshot and writes nothing. restore-drill extracts the
+latest snapshot into a scratch directory, checks it, and deletes that directory
+when the checks pass.
 EOF
 }
 
@@ -72,6 +77,7 @@ case "$COMMAND" in
   init) cmd_init "$@" ;;
   forget) cmd_forget "$@" ;;
   check) cmd_check "$@" ;;
+  verify) cmd_verify "$@" ;;
   restore) cmd_restore "$@" ;;
   restore-dry-run) cmd_restore_dry_run "$@" ;;
   restore-drill) cmd_restore_drill "$@" ;;

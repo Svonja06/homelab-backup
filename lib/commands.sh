@@ -338,6 +338,214 @@ cmd_restore_drill() {
   NOTIFY_DONE=1
 }
 
+_verify_on_exit() {
+  local rc=$?
+  set +e
+  if [[ "$rc" -eq 0 && "${VERIFY_KEEP:-0}" != "1" && -n "${VERIFY_DIR:-}" ]]; then
+    rm -rf -- "$VERIFY_DIR"
+  fi
+  on_exit "$rc"
+}
+
+# Escape glob metacharacters so restic --include matches this path only.
+_verify_pattern() {
+  local path="$1"
+  path="${path//\[/[[]}"
+  path="${path//\*/[*]}"
+  path="${path//\?/[?]}"
+  printf '%s' "$path"
+}
+
+_is_staging_dump() {
+  local path="$1"
+  local root="${DUMP_DIR%/}"
+  [[ -n "$root" && "$root" == /* ]] || return 1
+  [[ "$path" == "$root" || "$path" == "$root"/* ]]
+}
+
+_sha256_file() {
+  local line
+  line="$(sha256sum -- "$1")" || return 1
+  printf '%s' "${line%% *}"
+}
+
+_sha256_dump() {
+  local line snap_id="$1" path="$2"
+  line="$(restic dump "$snap_id" "$path" 2>"$STATE_DIR/verify-dump.err" | sha256sum)" || return 1
+  printf '%s' "${line%% *}"
+}
+
+_valid_sha256() {
+  [[ "$1" =~ ^[0-9a-f]{64}$ ]]
+}
+
+# Evenly spaced paths from the sorted list, always including the ends when
+# the snapshot has more regular files than the sample size.
+_verify_pick_samples() {
+  local snap_id="$1"
+  local dest="$2"
+  local restic_rc python_rc
+  local -a pipe_rc=()
+  set +e
+  restic ls --json "$snap_id" 2>"$STATE_DIR/verify-ls.err" | python3 -c '
+import json
+import sys
+
+count = int(sys.argv[1])
+files = []
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    try:
+        node = json.loads(line)
+    except json.JSONDecodeError:
+        raise SystemExit(1)
+    if node.get("struct_type") != "node" or node.get("type") != "file":
+        continue
+    path = node.get("path")
+    if not isinstance(path, str) or not path.startswith("/") or "\n" in path:
+        raise SystemExit(1)
+    files.append(path)
+
+files = sorted(set(files))
+if not files:
+    raise SystemExit(2)
+if len(files) > count:
+    if count == 1:
+        files = [files[0]]
+    else:
+        span = len(files) - 1
+        chosen = []
+        last = None
+        for index in range(count):
+            idx = (index * span) // (count - 1)
+            if idx != last:
+                chosen.append(files[idx])
+                last = idx
+        files = chosen
+for path in files:
+    sys.stdout.write(path + "\n")
+' "$VERIFY_SAMPLE" >"$dest"
+  pipe_rc=("${PIPESTATUS[@]}")
+  set -e
+  restic_rc="${pipe_rc[0]:-1}"
+  python_rc="${pipe_rc[1]:-1}"
+  if [[ "$restic_rc" -ne 0 || "$python_rc" -eq 1 ]]; then
+    die "could not list files in snapshot ${snap_id}"
+  fi
+  if [[ "$python_rc" -ne 0 || ! -s "$dest" ]]; then
+    die "snapshot ${snap_id} has no regular files to sample"
+  fi
+}
+
+cmd_verify() {
+  local snap_id dir count failed=0 path restored actual expected label
+  local subset_value sample_file rc=0
+  local -a subset=() restore_cmd=() sample_paths=()
+  parse_verify_args "$@"
+  VERIFY_DIR=""
+  begin_command
+  trap _verify_on_exit EXIT
+  require_cmd sha256sum
+  acquire_lock
+  ensure_repo
+
+  subset_value="$READ_DATA_SUBSET"
+  if [[ "$VERIFY_SUBSET_OVERRIDE" == "1" ]]; then
+    subset_value="$VERIFY_SUBSET"
+  fi
+  if [[ -n "$subset_value" ]]; then
+    subset=(--read-data-subset "$subset_value")
+  fi
+  log "starting restic check"
+  restic check "${subset[@]}" >"$STATE_DIR/last-check.out" 2>"$STATE_DIR/last-check.err" || rc=$?
+  if [[ "$rc" -ne 0 ]]; then
+    die "restic check failed (exit ${rc})"
+  fi
+  _drill_note pass "restic check"
+
+  snap_id="$(resolve_snapshot "$SNAPSHOT_PICK")"
+  sample_file="$STATE_DIR/verify-samples.txt"
+  _verify_pick_samples "$snap_id" "$sample_file"
+  mapfile -t sample_paths <"$sample_file"
+  count="${#sample_paths[@]}"
+  [[ "$count" -ge 1 ]] || die "snapshot ${snap_id} has no regular files to sample"
+
+  dir="$(mktemp -d "${TMPDIR:-/tmp}/homelab-backup-verify.XXXXXX")"
+  VERIFY_DIR="$dir"
+  chmod 700 "$dir"
+  log "verify snapshot ${snap_id}: restoring ${count} sample files into ${dir}"
+
+  restore_cmd=(restic restore --target "$dir")
+  for path in "${sample_paths[@]}"; do
+    [[ -n "$path" ]] || continue
+    restore_cmd+=(--include "$(_verify_pattern "$path")")
+  done
+  restore_cmd+=("$snap_id")
+  if ! "${restore_cmd[@]}" >"$STATE_DIR/last-verify.out" 2>"$STATE_DIR/last-verify.err"; then
+    FAIL_DETAIL="verify could not restore sample files; scratch copy kept at ${dir}"
+    log "$FAIL_DETAIL"
+    printf '%s\n' "$FAIL_DETAIL"
+    exit 1
+  fi
+  chmod -R go-rwx "$dir" || true
+
+  for path in "${sample_paths[@]}"; do
+    [[ -n "$path" ]] || continue
+    restored="${dir%/}${path}"
+    if [[ ! -f "$restored" ]]; then
+      _drill_note fail "missing restored file ${path}"
+      failed=1
+      continue
+    fi
+    if ! actual="$(_sha256_file "$restored")" || ! _valid_sha256 "$actual"; then
+      _drill_note fail "could not hash restored file ${path}"
+      failed=1
+      continue
+    fi
+    # A staging dump is removed after a successful backup, and a later dump
+    # on disk is a different file. Hash the snapshot bytes instead. Do the
+    # same when the path is absent, which is the case on a fresh host.
+    if [[ -f "$path" ]] && ! _is_staging_dump "$path"; then
+      label="live"
+      if ! expected="$(_sha256_file "$path")" || ! _valid_sha256 "$expected"; then
+        _drill_note fail "could not hash live file ${path}"
+        failed=1
+        continue
+      fi
+    else
+      label="repository"
+      if ! expected="$(_sha256_dump "$snap_id" "$path")" || ! _valid_sha256 "$expected"; then
+        _drill_note fail "could not hash repository copy ${path}"
+        failed=1
+        continue
+      fi
+    fi
+    if [[ "$actual" == "$expected" ]]; then
+      _drill_note pass "sha256 ${path} (${label})"
+    else
+      _drill_note fail "sha256 mismatch ${path} (${label})"
+      failed=1
+    fi
+  done
+
+  if [[ "$failed" -ne 0 ]]; then
+    FAIL_DETAIL="verify failed; scratch copy kept at ${dir}"
+    log "$FAIL_DETAIL"
+    printf '%s\n' "$FAIL_DETAIL"
+    exit 1
+  fi
+  if [[ "$VERIFY_KEEP" == "1" ]]; then
+    log "verify passed; directory kept at ${dir}"
+    printf 'verify passed (%s)\n' "$dir"
+  else
+    log "verify passed"
+    printf 'verify passed\n'
+  fi
+  NOTIFY_DONE=1
+}
+
 cmd_notify_test() {
   reject_extra_args "$@"
   WANT_NOTIFY_FAILURE=1
@@ -376,4 +584,44 @@ parse_restore_args() {
         ;;
     esac
   done
+}
+
+parse_verify_args() {
+  SNAPSHOT_PICK="latest"
+  VERIFY_SAMPLE=5
+  VERIFY_KEEP=0
+  VERIFY_SUBSET=""
+  VERIFY_SUBSET_OVERRIDE=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --snapshot)
+        [[ $# -ge 2 ]] || die "--snapshot needs a value"
+        SNAPSHOT_PICK="$2"
+        shift 2
+        ;;
+      --sample)
+        [[ $# -ge 2 ]] || die "--sample needs a value"
+        VERIFY_SAMPLE="$2"
+        shift 2
+        ;;
+      --read-data-subset)
+        [[ $# -ge 2 ]] || die "--read-data-subset needs a value"
+        VERIFY_SUBSET="$2"
+        VERIFY_SUBSET_OVERRIDE=1
+        shift 2
+        ;;
+      --keep)
+        VERIFY_KEEP=1
+        shift
+        ;;
+      *)
+        die "unknown argument: $1"
+        ;;
+    esac
+  done
+  [[ "$VERIFY_SAMPLE" =~ ^[1-9][0-9]{0,5}$ ]] || die "--sample must be a positive integer"
+  if [[ "$VERIFY_SUBSET_OVERRIDE" == "1" ]]; then
+    [[ "$VERIFY_SUBSET" =~ ^([0-9]+(\.[0-9]+)?%|[0-9]+/[0-9]+|[0-9]+[kKmMgGtT])$ ]] \
+      || die "--read-data-subset must look like 5%, 1/10, or 10M"
+  fi
 }

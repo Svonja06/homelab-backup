@@ -54,19 +54,21 @@ flowchart TB
   cli --> repo[("restic repository<br/>encrypted")]
   cli --> ntfy["ntfy<br/>success and failure"]
   repo --> drill["restore-drill<br/>scratch directory"]
+  repo --> verify["verify<br/>sample checksums"]
 ```
 
 One snapshot per successful backup, tagged `homelab-backup`. The snapshot host field is `host_label` from the config (default `homelab`), not the machine hostname. restic still records the OS account that ran the job inside the encrypted metadata.
 
-After the snapshot is written, `restic forget --prune` keeps 7 daily, 4 weekly, 6 monthly, and 1 yearly snapshot. Those numbers are defaults, not a policy the lab was already using. A failed backup does not prune. The weekly check runs `restic check` and, by default, reads a 5% sample of data packs.
+After the snapshot is written, `restic forget --prune` keeps 7 daily, 4 weekly, 6 monthly, and 1 yearly snapshot. Those numbers are defaults, not a policy the lab was already using. A failed backup does not prune. The weekly check runs `restic check` and, by default, reads a 5% sample of data packs. `homelab-backup verify` runs that same check and then checksums a few restored files. Nothing in this repository schedules `verify`. The weekly timer still runs `check` only.
 
 ntfy gets a short success or failure message: snapshot id, target names, byte count, or the error line. The message does not include the restic password. The topic should be private. If ntfy is down after a good backup, the run still exits 0 and the log says the notification failed. A failed backup exits non-zero after it tries to notify.
 
 ## Layout
 
 ```text
-bin/homelab-backup          backup, init, forget, check, restore, restore-dry-run, restore-drill
+bin/homelab-backup          backup, init, forget, check, verify, restore, restore-dry-run, restore-drill
 lib/                        config loader, dump hooks, notifications
+scripts/verify.sh           same as: homelab-backup verify
 scripts/restore-drill.sh    same as: homelab-backup restore-drill
 systemd/                    daily backup timer, weekly check timer, manual forget service
 backup.example.yml          paths, hooks, retention
@@ -131,11 +133,14 @@ Do this before enabling the timer.
 sudo homelab-backup init
 sudo homelab-backup backup
 sudo homelab-backup check
+sudo homelab-backup verify
 sudo homelab-backup restore-drill
 sudo systemctl daemon-reload
 sudo systemctl enable --now homelab-backup.timer homelab-backup-check.timer
 systemctl list-timers 'homelab-backup*'
 ```
+
+`verify` is part of that manual sequence. It is not a systemd unit. Enabling the timers above still runs the daily backup and the weekly `check` only. From a git checkout the same verify command is `scripts/verify.sh`.
 
 `backup` initializes nothing by itself. `forget` is also `systemctl start homelab-backup-forget.service` if you want to prune without a new snapshot. A successful backup already prunes.
 
@@ -153,6 +158,17 @@ From a git checkout, `./bin/homelab-backup` works without installing. Point `HOM
 
 `restore --target /var/tmp/homelab-restore` extracts that snapshot. The target must be an absolute path, empty, and outside the live homelab tree. The tool refuses `/`, `homelab_root`, the state directory, and the staging directory.
 
+`verify` (or `scripts/verify.sh`) sits between `check` and `restore-drill`. `check` asks restic whether the repository is consistent and, when `check.read_data_subset` is set, reads that fraction of pack data. `verify` runs the same check, then restores at most `--sample` regular files (default 5) into a mode 700 scratch directory and compares SHA-256 checksums. The sample is stable: when the snapshot has more files than the sample size, verify takes paths spaced evenly through the sorted list, including the first and the last. `restore-drill` is still the full extract, with sqlite integrity, the Postgres dump header, and the secret and cache checks.
+
+```bash
+homelab-backup verify
+homelab-backup verify --sample 10 --snapshot latest
+scripts/verify.sh --keep
+homelab-backup verify --read-data-subset 1/1
+```
+
+On the machine that was backed up, a sample file that is still a regular file at its original path is hashed from disk. A mismatch fails the run. Files under `staging_dir/dumps/` are not compared to the copy on disk: a successful backup deletes those dumps, and a later dump is a different file. Their checksum comes from `restic dump` of the snapshot. The same repository hash is used when the path is absent, including on a fresh host that only has the restic repository. `--read-data-subset` overrides `check.read_data_subset` for this run (`5%`, `1/10`, or a size such as `10M`). `--keep` leaves the scratch directory after a pass. A failed check stops before any restore. A failed restore or checksum leaves the directory and prints its path.
+
 `restore-drill` extracts into a scratch directory, checks sqlite integrity, checks the Postgres dump header, checks that configured paths came back, checks that `.env` and thumbnail caches did not, and deletes the scratch directory when that passes. `--keep` leaves the directory for you to inspect. Delete it afterwards. It contains a copy of the vault.
 
 The manual steps for putting a dump back into Vaultwarden, Immich, Mealie, or Caddy are in [docs/restore-drill.md](docs/restore-drill.md). Loading Immich's SQL into Postgres is left as a manual step. `pg_dumpall --clean` drops objects. Practice on a scratch database.
@@ -164,6 +180,7 @@ The manual steps for putting a dump back into Vaultwarden, Immich, Mealie, or Ca
 | backup, forget, or check succeeded | priority low, when `notify.on_success` is true |
 | those commands failed | priority high, when `notify.on_failure` is true |
 | restore drill failed | priority high |
+| verify failed | priority high |
 | `notify-test` | always sends, so you can prove the topic before the first backup |
 
 ```bash
