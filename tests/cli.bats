@@ -105,3 +105,43 @@ EOF
   ! grep -q 'db-secret-value' "$RESTIC_STUB_LOG"
   ! grep -q 'db-secret-value' "$base/state/homelab-backup.log"
 }
+
+@test "verify is listed in help and rejects bad arguments" {
+  run "$BIN" help
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'homelab-backup verify'* ]]
+  [[ "$output" == *'--sample'* ]]
+  [[ "$output" == *'--read-data-subset'* ]]
+
+  run "$BIN" verify --sample 0
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'positive integer'* ]]
+
+  run "$BIN" verify --sample -3
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'positive integer'* ]]
+
+  run "$BIN" verify --sample abc
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'positive integer'* ]]
+
+  run "$BIN" verify --sample
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'--sample needs a value'* ]]
+
+  run "$BIN" verify --read-data-subset 'nope'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'--read-data-subset must look like'* ]]
+
+  run "$BIN" verify --snapshot
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'--snapshot needs a value'* ]]
+
+  run "$BIN" verify --bogus
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'unknown argument'* ]]
+
+  run "$BIN" verify extra
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'unknown argument'* ]]
+}
