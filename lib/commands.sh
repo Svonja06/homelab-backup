@@ -43,18 +43,28 @@ print(snaps[-1]["id"])' "$json"
   printf '%s\n' "$id"
 }
 
+# Same keep-* / tag / host selection that forget and prune-report share.
+# Callers add --prune or --dry-run themselves. This helper never adds either.
+retention_policy_args() {
+  local -n _policy=$1
+  _policy+=(
+    --tag "$PRIMARY_TAG"
+    --host "$HOST_LABEL"
+    --group-by host
+    --keep-daily "$KEEP_DAILY"
+    --keep-weekly "$KEEP_WEEKLY"
+    --keep-monthly "$KEEP_MONTHLY"
+    --keep-yearly "$KEEP_YEARLY"
+  )
+}
+
 apply_retention() {
-  local -a prune_arg=()
+  local -a prune_arg=() policy_args=()
+  retention_policy_args policy_args
   [[ "$PRUNE" == "1" ]] && prune_arg=(--prune)
   log "applying retention"
   if ! restic forget \
-    --tag "$PRIMARY_TAG" \
-    --host "$HOST_LABEL" \
-    --group-by host \
-    --keep-daily "$KEEP_DAILY" \
-    --keep-weekly "$KEEP_WEEKLY" \
-    --keep-monthly "$KEEP_MONTHLY" \
-    --keep-yearly "$KEEP_YEARLY" \
+    "${policy_args[@]}" \
     "${prune_arg[@]}" \
     >"$STATE_DIR/last-forget.out" 2>"$STATE_DIR/last-forget.err"; then
     if [[ -n "${SNAPSHOT_ID:-}" ]]; then
@@ -134,6 +144,264 @@ cmd_forget() {
   fi
   NOTIFY_DONE=1
   log "retention applied"
+}
+
+parse_prune_report_args() {
+  PRUNE_REPORT_FORMAT="table"
+  PRUNE_REPORT_NOTIFY=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --format)
+        [[ $# -ge 2 ]] || die "--format needs a value"
+        PRUNE_REPORT_FORMAT="$2"
+        shift 2
+        ;;
+      --notify)
+        PRUNE_REPORT_NOTIFY=1
+        shift
+        ;;
+      *)
+        die "unknown argument: $1"
+        ;;
+    esac
+  done
+  case "$PRUNE_REPORT_FORMAT" in
+    table | markdown | json) ;;
+    *)
+      die "--format must be table, markdown, or json"
+      ;;
+  esac
+}
+
+# Print a sanitized retention report. restic JSON includes hostname, username,
+# and paths; the report keeps snapshot ids, times, reasons, and HOST_LABEL.
+_print_prune_report() {
+  local json_file="$1"
+  python3 - "$json_file" "$PRUNE_REPORT_FORMAT" "$HOST_LABEL" "$PRIMARY_TAG" \
+    "$KEEP_DAILY" "$KEEP_WEEKLY" "$KEEP_MONTHLY" "$KEEP_YEARLY" <<'PY'
+import json
+import sys
+
+json_file, fmt, host_label, tag, keep_daily, keep_weekly, keep_monthly, keep_yearly = sys.argv[1:]
+raw = open(json_file, encoding="utf-8").read().strip()
+if not raw:
+    groups = []
+else:
+    try:
+        loaded = json.loads(raw)
+    except json.JSONDecodeError:
+        raise SystemExit(1)
+    if loaded is None:
+        groups = []
+    elif isinstance(loaded, list):
+        groups = loaded
+    else:
+        raise SystemExit(1)
+
+def as_list(value):
+    if value is None:
+        return []
+    if isinstance(value, list):
+        return value
+    raise SystemExit(1)
+
+def snap_id(snap):
+    value = snap.get("id")
+    if isinstance(value, str) and value:
+        return value
+    return ""
+
+def short_id(snap):
+    value = snap.get("short_id")
+    if isinstance(value, str) and value:
+        return value
+    sid = snap_id(snap)
+    return sid[:8] if sid else ""
+
+def snap_time(snap):
+    value = snap.get("time")
+    if isinstance(value, str):
+        return value
+    return ""
+
+def reason_matches(item):
+    matches = item.get("matches") if isinstance(item, dict) else None
+    if not isinstance(matches, list):
+        return []
+    return [str(match) for match in matches if isinstance(match, str) and match]
+
+keep_rows = []
+remove_rows = []
+for group in groups:
+    if not isinstance(group, dict):
+        raise SystemExit(1)
+    reasons = as_list(group.get("reasons"))
+    by_id = {}
+    by_time = {}
+    for item in reasons:
+        if not isinstance(item, dict):
+            raise SystemExit(1)
+        snap = item.get("snapshot") if isinstance(item.get("snapshot"), dict) else {}
+        matches = reason_matches(item)
+        sid = snap_id(snap)
+        if sid:
+            by_id[sid] = matches
+        stamp = snap_time(snap)
+        if stamp:
+            by_time[stamp] = matches
+    for snap in as_list(group.get("keep")):
+        if not isinstance(snap, dict):
+            raise SystemExit(1)
+        sid = snap_id(snap)
+        stamp = snap_time(snap)
+        matches = by_id.get(sid) or by_time.get(stamp) or []
+        keep_rows.append(
+            {
+                "id": sid,
+                "short_id": short_id(snap),
+                "time": stamp,
+                "reasons": matches,
+            }
+        )
+    for snap in as_list(group.get("remove")):
+        if not isinstance(snap, dict):
+            raise SystemExit(1)
+        remove_rows.append(
+            {
+                "id": snap_id(snap),
+                "short_id": short_id(snap),
+                "time": snap_time(snap),
+            }
+        )
+
+policy = {
+    "host_label": host_label,
+    "tag": tag,
+    "keep_daily": int(keep_daily),
+    "keep_weekly": int(keep_weekly),
+    "keep_monthly": int(keep_monthly),
+    "keep_yearly": int(keep_yearly),
+}
+counts = {
+    "keep": len(keep_rows),
+    "remove": len(remove_rows),
+    "total": len(keep_rows) + len(remove_rows),
+}
+
+def reasons_text(row):
+    return ", ".join(row["reasons"]) if row["reasons"] else "-"
+
+if fmt == "json":
+    json.dump(
+        {
+            "policy": policy,
+            "keep": keep_rows,
+            "remove": remove_rows,
+            "counts": counts,
+        },
+        sys.stdout,
+        indent=2,
+        sort_keys=True,
+    )
+    sys.stdout.write("\n")
+elif fmt == "markdown":
+    print("# Prune report")
+    print()
+    print("Dry run. Nothing was removed.")
+    print()
+    print("## Policy")
+    print()
+    print(f"- host_label: `{policy['host_label']}`")
+    print(f"- tag: `{policy['tag']}`")
+    print(f"- keep_daily: {policy['keep_daily']}")
+    print(f"- keep_weekly: {policy['keep_weekly']}")
+    print(f"- keep_monthly: {policy['keep_monthly']}")
+    print(f"- keep_yearly: {policy['keep_yearly']}")
+    print()
+    print(f"## Keep ({counts['keep']})")
+    print()
+    if keep_rows:
+        print("| ID | Time | Reasons |")
+        print("| --- | --- | --- |")
+        for row in keep_rows:
+            reasons = reasons_text(row).replace("|", "/")
+            print(f"| `{row['short_id']}` | {row['time']} | {reasons} |")
+    else:
+        print("None.")
+    print()
+    print(f"## Remove ({counts['remove']})")
+    print()
+    if remove_rows:
+        print("| ID | Time |")
+        print("| --- | --- |")
+        for row in remove_rows:
+            print(f"| `{row['short_id']}` | {row['time']} |")
+    else:
+        print("None.")
+    print()
+    print(
+        f"Counts: keep {counts['keep']}, remove {counts['remove']}, total {counts['total']}"
+    )
+else:
+    print("prune report (dry-run)")
+    print(f"host_label: {policy['host_label']}")
+    print(f"tag: {policy['tag']}")
+    print(
+        "policy: keep_daily={keep_daily} keep_weekly={keep_weekly} "
+        "keep_monthly={keep_monthly} keep_yearly={keep_yearly}".format(**policy)
+    )
+    print()
+    print(f"keep {counts['keep']} snapshots:")
+    if keep_rows:
+        print(f"{'ID':<10} {'Time':<32} Reasons")
+        for row in keep_rows:
+            print(f"{row['short_id']:<10} {row['time']:<32} {reasons_text(row)}")
+    else:
+        print("none")
+    print()
+    print(f"remove {counts['remove']} snapshots:")
+    if remove_rows:
+        print(f"{'ID':<10} Time")
+        for row in remove_rows:
+            print(f"{row['short_id']:<10} {row['time']}")
+    else:
+        print("none")
+    print()
+    print(
+        f"counts: keep {counts['keep']}, remove {counts['remove']}, total {counts['total']}"
+    )
+PY
+}
+
+cmd_prune_report() {
+  local json err rc=0 arg
+  local -a policy_args=() forget_cmd=()
+  parse_prune_report_args "$@"
+  begin_command
+  ensure_repo
+  retention_policy_args policy_args
+  forget_cmd=(restic forget --dry-run --json "${policy_args[@]}")
+  for arg in "${forget_cmd[@]}"; do
+    [[ "$arg" != "--prune" ]] || die "prune-report refuses --prune"
+  done
+  json="$STATE_DIR/last-prune-report.json"
+  err="$STATE_DIR/last-prune-report.err"
+  log "prune report dry-run; repository will not be changed"
+  "${forget_cmd[@]}" >"$json" 2>"$err" || rc=$?
+  if [[ "$rc" -ne 0 ]]; then
+    die "restic forget --dry-run failed (exit ${rc})"
+  fi
+  if ! report="$(_print_prune_report "$json")"; then
+    die "could not read restic forget dry-run output"
+  fi
+  printf '%s\n' "$report"
+  if [[ "$PRUNE_REPORT_NOTIFY" == "1" ]]; then
+    if ! notify success "$report"; then
+      log "warning: prune report succeeded but the success notification failed"
+    fi
+  fi
+  NOTIFY_DONE=1
+  log "prune report finished"
 }
 
 cmd_check() {

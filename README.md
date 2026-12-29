@@ -66,9 +66,10 @@ ntfy gets a short success or failure message: snapshot id, target names, byte co
 ## Layout
 
 ```text
-bin/homelab-backup          backup, init, forget, check, verify, restore, restore-dry-run, restore-drill
+bin/homelab-backup          backup, init, forget, prune-report, check, verify, restore, restore-dry-run, restore-drill
 lib/                        config loader, dump hooks, notifications
 scripts/verify.sh           same as: homelab-backup verify
+scripts/prune-report.sh     same as: homelab-backup prune-report
 scripts/restore-drill.sh    same as: homelab-backup restore-drill
 systemd/                    daily backup timer, weekly check timer, manual forget service
 backup.example.yml          paths, hooks, retention
@@ -142,7 +143,39 @@ systemctl list-timers 'homelab-backup*'
 
 `verify` is part of that manual sequence. It is not a systemd unit. Enabling the timers above still runs the daily backup and the weekly `check` only. From a git checkout the same verify command is `scripts/verify.sh`.
 
-`backup` initializes nothing by itself. `forget` is also `systemctl start homelab-backup-forget.service` if you want to prune without a new snapshot. A successful backup already prunes.
+`backup` initializes nothing by itself. `forget` is also `systemctl start homelab-backup-forget.service` if you want to prune without a new snapshot. A successful backup already prunes. `prune-report` shows what that policy would keep or remove and does not change the repository.
+
+## Prune report
+
+`prune-report` (or `scripts/prune-report.sh`) runs `restic forget --dry-run --json` with the same `--tag`, `--host`, `--group-by`, and `--keep-*` flags as `forget`. The restic invocation stays a dry run. The report prints the policy in effect, snapshots restic would keep and why, snapshots that would be removed, and counts. `--format` is `table` (default), `markdown`, or `json`. The host field in the report is the configured `host_label`.
+
+```bash
+homelab-backup prune-report
+homelab-backup prune-report --format markdown
+scripts/prune-report.sh --format json
+homelab-backup prune-report --notify
+```
+
+Example table, with synthetic snapshot ids:
+
+```text
+prune report (dry-run)
+host_label: homelab
+tag: homelab-backup
+policy: keep_daily=7 keep_weekly=4 keep_monthly=6 keep_yearly=1
+
+keep 1 snapshots:
+ID         Time                             Reasons
+aaaaaaaa   2026-12-20T03:00:00.000000000Z   daily snapshot, weekly snapshot, monthly snapshot, yearly snapshot
+
+remove 1 snapshots:
+ID         Time
+bbbbbbbb   2026-12-19T03:00:00.000000000Z
+
+counts: keep 1, remove 1, total 2
+```
+
+The command is read-only. It leaves repository locks alone and writes nothing to the repository. A missing repository or a restic failure prints a clear error and exits non-zero. ntfy stays quiet unless you pass `--notify`, which sends the same summary.
 
 A manual shell, without systemd, can load the env file the same way the tool does (keys are an allow-list, command substitution is rejected):
 
@@ -178,6 +211,7 @@ The manual steps for putting a dump back into Vaultwarden, Immich, Mealie, or Ca
 | Event | ntfy |
 | --- | --- |
 | backup, forget, or check succeeded | priority low, when `notify.on_success` is true |
+| prune-report succeeded | only with `--notify`, priority low |
 | those commands failed | priority high, when `notify.on_failure` is true |
 | restore drill failed | priority high |
 | verify failed | priority high |

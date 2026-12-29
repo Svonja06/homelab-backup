@@ -1,0 +1,51 @@
+[
+  {
+    "tags": null,
+    "host": "homelab",
+    "paths": null,
+    "keep": [
+      {
+        "time": "2026-12-20T03:00:00.000000000Z",
+        "tree": "1111111111111111111111111111111111111111111111111111111111111111",
+        "paths": ["/opt/homelab"],
+        "hostname": "backup-host",
+        "username": "backup-user",
+        "uid": 1000,
+        "gid": 1000,
+        "tags": ["homelab-backup"],
+        "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "short_id": "aaaaaaaa"
+      }
+    ],
+    "remove": [
+      {
+        "time": "2026-12-19T03:00:00.000000000Z",
+        "tree": "2222222222222222222222222222222222222222222222222222222222222222",
+        "paths": ["/opt/homelab"],
+        "hostname": "backup-host",
+        "username": "backup-user",
+        "uid": 1000,
+        "gid": 1000,
+        "tags": ["homelab-backup"],
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "short_id": "bbbbbbbb"
+      }
+    ],
+    "reasons": [
+      {
+        "snapshot": {
+          "time": "2026-12-20T03:00:00.000000000Z",
+          "tree": "1111111111111111111111111111111111111111111111111111111111111111",
+          "paths": ["/opt/homelab"],
+          "hostname": "backup-host",
+          "username": "backup-user",
+          "uid": 1000,
+          "gid": 1000,
+          "tags": ["homelab-backup"]
+        },
+        "matches": ["daily snapshot", "weekly snapshot"],
+        "counters": {}
+      }
+    ]
+  }
+]

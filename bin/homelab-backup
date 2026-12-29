@@ -14,6 +14,7 @@ Usage:
   homelab-backup backup
   homelab-backup init
   homelab-backup forget
+  homelab-backup prune-report [--format table|markdown|json] [--notify]
   homelab-backup check
   homelab-backup verify [--keep] [--snapshot latest|ID] [--sample N] [--read-data-subset SPEC]
   homelab-backup restore --target DIR [--snapshot latest|ID]
@@ -34,6 +35,8 @@ Config:
   IMMICH_DB_PASSWORD      optional; only if Postgres does not trust local sockets
 
 backup takes consistent dumps, writes one tagged snapshot, then forget+prune.
+prune-report runs restic forget --dry-run --json with the same retention
+policy and prints what would be kept or removed. It does not prune.
 check runs restic check. verify runs that check, restores up to N sample files
 (default 5) into a scratch directory, and compares SHA-256 checksums.
 --read-data-subset overrides check.read_data_subset for that run. --keep leaves
@@ -76,6 +79,7 @@ case "$COMMAND" in
   backup) cmd_backup "$@" ;;
   init) cmd_init "$@" ;;
   forget) cmd_forget "$@" ;;
+  prune-report) cmd_prune_report "$@" ;;
   check) cmd_check "$@" ;;
   verify) cmd_verify "$@" ;;
   restore) cmd_restore "$@" ;;
